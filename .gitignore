@@ -1,23 +1,35 @@
-# Secrets
+# Secrets & environment files
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
 
-# Logs and local generated data
+# Local runtime data, recordings, logs & encrypted objects (NEVER commit)
 data/records.json
 data/records.tmp
-logs/*.json
-logs/*.jsonl
-logs/*.log
-logs/*.txt
-logs/*.mp3
-logs/*.wav
+data/employee-calls/
+data/encrypted-objects/
+logs/*
+!logs/.gitkeep
+*.mp3
+*.wav
+*.enc
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+
+# Test artifacts
 tests/eval_report*.md
 tests/eval_results*.json
 

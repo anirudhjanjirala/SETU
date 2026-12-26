@@ -1,0 +1,191 @@
+{
+  "healthcare": {
+    "terminology": {
+      "contacts": "Patients",
+      "appointments": "Consultations",
+      "resources": "Doctors"
+    },
+    "object": {
+      "key": "doctor",
+      "name": "Doctor",
+      "plural": "Doctors"
+    },
+    "field": {
+      "entity": "doctor",
+      "key": "detail",
+      "label": "Specialty",
+      "kind": "text",
+      "required": true,
+      "rules": {
+        "max_length": 100
+      }
+    },
+    "pipeline": {
+      "name": "Patients pipeline"
+    },
+    "stages": [
+      {
+        "name": "Enquiry",
+        "position": 0,
+        "category": "open"
+      },
+      {
+        "name": "Scheduled",
+        "position": 1,
+        "category": "open"
+      },
+      {
+        "name": "Completed",
+        "position": 2,
+        "category": "won"
+      },
+      {
+        "name": "Cancelled",
+        "position": 3,
+        "category": "lost"
+      }
+    ]
+  },
+  "real_estate": {
+    "terminology": {
+      "contacts": "Buyers",
+      "appointments": "Site Visits",
+      "resources": "Advisors"
+    },
+    "object": {
+      "key": "property",
+      "name": "Property",
+      "plural": "Properties"
+    },
+    "field": {
+      "entity": "property",
+      "key": "detail",
+      "label": "Locality",
+      "kind": "text",
+      "required": true,
+      "rules": {
+        "max_length": 100
+      }
+    },
+    "pipeline": {
+      "name": "Buyers pipeline"
+    },
+    "stages": [
+      {
+        "name": "Enquiry",
+        "position": 0,
+        "category": "open"
+      },
+      {
+        "name": "Site Visit",
+        "position": 1,
+        "category": "open"
+      },
+      {
+        "name": "Sold",
+        "position": 2,
+        "category": "won"
+      },
+      {
+        "name": "Lost",
+        "position": 3,
+        "category": "lost"
+      }
+    ]
+  },
+  "education": {
+    "terminology": {
+      "contacts": "Students",
+      "appointments": "Counselling",
+      "resources": "Counsellors",
+      "deals": "Admissions"
+    },
+    "object": {
+      "key": "course",
+      "name": "Course",
+      "plural": "Courses"
+    },
+    "field": {
+      "entity": "course",
+      "key": "detail",
+      "label": "Subject",
+      "kind": "text",
+      "required": true,
+      "rules": {
+        "max_length": 100
+      }
+    },
+    "pipeline": {
+      "name": "Students pipeline"
+    },
+    "stages": [
+      {
+        "name": "Application",
+        "position": 0,
+        "category": "open"
+      },
+      {
+        "name": "Counselling",
+        "position": 1,
+        "category": "open"
+      },
+      {
+        "name": "Enrolled",
+        "position": 2,
+        "category": "won"
+      },
+      {
+        "name": "Declined",
+        "position": 3,
+        "category": "lost"
+      }
+    ]
+  },
+  "construction": {
+    "terminology": {
+      "contacts": "Clients",
+      "appointments": "Site Visits",
+      "resources": "Engineers"
+    },
+    "object": {
+      "key": "project",
+      "name": "Project",
+      "plural": "Projects"
+    },
+    "field": {
+      "entity": "project",
+      "key": "detail",
+      "label": "Site",
+      "kind": "text",
+      "required": true,
+      "rules": {
+        "max_length": 100
+      }
+    },
+    "pipeline": {
+      "name": "Clients pipeline"
+    },
+    "stages": [
+      {
+        "name": "Planning",
+        "position": 0,
+        "category": "open"
+      },
+      {
+        "name": "Site Visit",
+        "position": 1,
+        "category": "open"
+      },
+      {
+        "name": "Contracted",
+        "position": 2,
+        "category": "won"
+      },
+      {
+        "name": "Lost",
+        "position": 3,
+        "category": "lost"
+      }
+    ]
+  }
+}

@@ -4,6 +4,9 @@ const statusEl = document.getElementById("status");
 const bannerEl = document.getElementById("banner");
 const transcriptEl = document.getElementById("transcript");
 const voiceSelect = document.getElementById("voiceSelect");
+const callWorkspaceSelect = document.getElementById("callWorkspace");
+const callEmployeeSelect = document.getElementById("callEmployee");
+const callCustomerSelect = document.getElementById("callCustomer");
 const paceSelect = document.getElementById("paceSelect");
 const langBadge = document.getElementById("langBadge");
 const latencyEl = document.getElementById("latency");
@@ -26,6 +29,8 @@ let playQueueTime = 0;
 let activeSources = [];
 let muted = false;
 let callActive = false;
+let employeeRuntimeEnabled = false;
+let availableEmployees = [];
 let silenceTimer = null;
 let silencePrompts = 0;
 let turnCompleteReceived = false;
@@ -94,7 +99,7 @@ function appendTranscript(role, chunk) {
     const row = document.createElement("div");
     row.className = "msg " + role;
     const small = document.createElement("small");
-    small.textContent = role === "user" ? "You" : "Sravani";
+    small.textContent = role === "user" ? "You" : "Neha";
     const p = document.createElement("p");
     p.textContent = chunk;
     row.append(small, p);
@@ -250,15 +255,136 @@ async function loadConfig() {
       if (v === cfg.default_voice) opt.selected = true;
       voiceSelect.append(opt);
     }
+    employeeRuntimeEnabled = Boolean(cfg.employee_call_runtime);
+    if (employeeRuntimeEnabled) {
+      document.getElementById("employeeCallSelector").hidden = false;
+      callWorkspaceSelect.hidden = false;
+      callEmployeeSelect.hidden = false;
+      voiceSelect.disabled = true;
+      await loadCallableEmployees();
+    }
   } catch {
     showBanner("Could not load config from server.");
   }
 }
 
+async function loadCallableEmployees() {
+  try {
+    const listResponse = await fetch("/api/v1/workspaces", { credentials: "same-origin" });
+    if (listResponse.status === 401) throw new Error("Sign in from the workspace panel before making a call.");
+    if (!listResponse.ok) throw new Error("Could not load your workspaces.");
+    const memberships = await listResponse.json();
+    const rows = await Promise.all(memberships.map(async (membership) => {
+      const detail = await fetch(`/api/v1/workspaces/${membership.workspace_id}`, { credentials: "same-origin" });
+      if (!detail.ok) return null;
+      const workspace = await detail.json();
+      const response = await fetch(`/api/v1/workspaces/${membership.workspace_id}/agents/callable`, { credentials: "same-origin" });
+      if (!response.ok) return null;
+      return { workspace_id: membership.workspace_id, workspace_name: workspace.name, agents: await response.json() };
+    }));
+    availableEmployees = rows.filter(Boolean);
+    callWorkspaceSelect.replaceChildren(...availableEmployees.map(row => new Option(row.workspace_name, row.workspace_id)));
+    if (!availableEmployees.length) throw new Error("No authorised workspace is available for calls.");
+    callWorkspaceSelect.onchange = renderCallableEmployees;
+    renderCallableEmployees();
+    const count = availableEmployees.reduce((sum, row) => sum + row.agents.length, 0);
+    if (!count) showBanner("No published AI employee is available. Publish or resume an employee in the workspace panel.");
+  } catch (err) {
+    callWorkspaceSelect.replaceChildren(new Option("Sign in to select a workspace", ""));
+    callEmployeeSelect.replaceChildren(new Option("No published employee", ""));
+    callWorkspaceSelect.disabled = true;
+    callEmployeeSelect.disabled = true;
+    startBtn.disabled = true;
+    showBanner(err.message || "Could not load published AI employees.");
+  }
+}
+
+function renderCallableEmployees() {
+  const workspace = availableEmployees.find(row => row.workspace_id === callWorkspaceSelect.value);
+  const agents = workspace?.agents || [];
+  callEmployeeSelect.replaceChildren(...agents.map(agent => {
+    const option = new Option(`${agent.name} · version ${agent.version}`, agent.id);
+    option.dataset.branchId = agent.branch_id || "";
+    option.dataset.versionId = agent.version_id;
+    option.dataset.voiceId = agent.voice_id || "";
+    return option;
+  }));
+  callEmployeeSelect.disabled = !agents.length;
+  startBtn.disabled = !agents.length;
+  if (agents.length) voiceSelect.value = agents[0].voice_id || "te-in-csagent-5";
+  loadCallCustomers(callWorkspaceSelect.value);
+}
+
+async function loadCallCustomers(workspaceId) {
+  callCustomerSelect.replaceChildren(new Option("No verified customer", ""));
+  document.getElementById("callIdentityVerified").checked = false;
+  document.getElementById("callCrmConsent").checked = false;
+  document.getElementById("callRecordingConsent").checked = false;
+  document.getElementById("callPurposeDisclosed").checked = false;
+  document.getElementById("recordingConsentLabel").hidden = true;
+  if (!workspaceId) return;
+  try {
+    const [settingsResponse, customersResponse] = await Promise.all([
+      fetch(`/api/v1/workspaces/${workspaceId}/calls/settings`, { credentials: "same-origin" }),
+      fetch(`/api/v1/workspaces/${workspaceId}/calls/customers`, { credentials: "same-origin" }),
+    ]);
+    if (settingsResponse.ok) {
+      const settings = await settingsResponse.json();
+      document.getElementById("recordingConsentLabel").hidden = !settings.recording_enabled;
+    }
+    if (customersResponse.ok) {
+      for (const customer of await customersResponse.json()) {
+        callCustomerSelect.add(new Option(customer.name, customer.id));
+      }
+    }
+  } catch { /* Call can still start without CRM identity or consent. */ }
+}
+
 async function startCall(direction = "inbound") {
+  let admission = null;
+  if (employeeRuntimeEnabled) {
+    const employeeOption = callEmployeeSelect.selectedOptions[0];
+    if (!callWorkspaceSelect.value || !employeeOption?.value) {
+      showBanner("Select a workspace and an active published AI employee before starting.");
+      return;
+    }
+    if (callCustomerSelect.value && !document.getElementById("callIdentityVerified").checked) {
+      showBanner("Confirm that you verified the selected customer record before starting.");
+      return;
+    }
+    if ((document.getElementById("callCrmConsent").checked || document.getElementById("callRecordingConsent").checked)
+        && !document.getElementById("callPurposeDisclosed").checked) {
+      showBanner("Disclose the call purpose before recording consent or CRM access consent.");
+      return;
+    }
+    try {
+      const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(callWorkspaceSelect.value)}/agents/calls/start`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Workspace-Request": "1" },
+        body: JSON.stringify({
+          employee_id: employeeOption.value,
+          branch_id: employeeOption.dataset.branchId || null,
+          direction,
+          customer_id: callCustomerSelect.value || null,
+          identity_method: callCustomerSelect.value && document.getElementById("callIdentityVerified").checked ? "existing_account" : null,
+          purpose_disclosed: document.getElementById("callPurposeDisclosed").checked,
+          crm_access_consent: callCustomerSelect.value && document.getElementById("callCrmConsent").checked ? "granted" : "pending",
+          recording_consent: document.getElementById("callRecordingConsent").checked ? "granted" : "pending",
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || "Call admission failed.");
+      admission = result;
+      document.getElementById("title").textContent = `${result.employee_name} · ${result.workspace_name}`;
+    } catch (err) {
+      showBanner(err.message || "Could not validate the selected AI employee.");
+      setStatus("Ready", "idle");
+      return;
+    }
+  }
   phase("active");
   document.querySelector("#duration").textContent = "00:00";
-  showBanner("");
+  showBanner(admission ? `Connecting to ${admission.employee_name} · published version ${admission.version}.` : "");
   transcriptEl.replaceChildren();
   lastBubble = { role: null, el: null, text: "" };
   silencePrompts = 0;
@@ -307,14 +433,16 @@ async function startCall(direction = "inbound") {
 
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const voice = encodeURIComponent(voiceSelect.value || "te-in-csagent-5");
-  ws = new WebSocket(`${proto}://${location.host}/ws?voice=${voice}&direction=${direction}`);
+  const socketPath = admission ? "/ws" : `/ws?voice=${voice}&direction=${direction}`;
+  ws = new WebSocket(`${proto}://${location.host}${socketPath}`);
   ws.binaryType = "arraybuffer";
 
   const socket = ws;
   ws.onopen = async () => {
     if (socket !== ws) return;
+    if (admission) socket.send(JSON.stringify({ type: "call_ticket", ticket: admission.ticket }));
     try {
-    callActive = true;
+    callActive = false;
     muteBtn.disabled = false;
     endBtn.disabled = false;
 
@@ -385,6 +513,7 @@ async function startCall(direction = "inbound") {
     const msg = JSON.parse(event.data);
     if (msg.type === "status") {
       const s = msg.state;
+      if (s === "listening") callActive = true;
       if (s === "listening" && !ticker) {
         started = Date.now();
         ticker = setInterval(() => {

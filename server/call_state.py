@@ -1,5 +1,5 @@
 """Explicit structured call state, dynamic language management, semantic end-of-turn
-analysis, and conversation state machine for Sravani.
+analysis, and conversation state machine for Neha.
 
 Supports Telugu/Tenglish (te), Hindi/Hinglish (hi), Tamil/Tanglish (ta), and English (en).
 Authoritative backend state so language switching, patient listening, turn ownership,
@@ -877,7 +877,7 @@ class CallState:
                     "ack": rep,
                 }
             )
-        # Track what question Sravani just asked so short replies ("Anirudh") resolve cleanly
+        # Track what question Neha just asked so short replies ("Anirudh") resolve cleanly
         low = clean.lower()
         if any(k in low for k in ("name", "peru", "naam", "peyar")):
             self.pending_question = "patient_name"

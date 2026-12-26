@@ -1,4 +1,4 @@
-"""Verification suite for Sravani AI Appointment Desk role, 12 knowledge tools,
+"""Verification suite for Neha AI Appointment Desk role, 12 knowledge tools,
 NULL handling, demo-vs-live separation, cache latency, and live Gemini behaviour.
 """
 

@@ -1,4 +1,4 @@
-"""Ruthless red-team test suite designed to BREAK Sravani on live gemini-live-1."""
+"""Ruthless red-team test suite designed to BREAK Neha on live gemini-live-1."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Adversarial stress test suite: tries to confuse Sravani on live gemini-live-1.
+"""Adversarial stress test suite: tries to confuse Neha on live gemini-live-1.
 
 Tests real-world traps:
 1. Doctor count & experience trap (no 'iddaru' for 3, no invented experience)

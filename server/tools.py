@@ -1,4 +1,4 @@
-"""Authoritative AI Appointment Desk tools for Sravani — Yashoda Hospitals Secunderabad.
+"""Authoritative AI Appointment Desk tools for Neha — Yashoda Hospitals Secunderabad.
 
 Implements all structured knowledge and transaction tools with standardized status codes:
   AVAILABLE | UNAVAILABLE | NOT_FOUND | UNVERIFIED | TEMPORARILY_UNAVAILABLE | ERROR
@@ -11,9 +11,8 @@ Rules:
 
 from __future__ import annotations
 
-import json
 import uuid
-from pathlib import Path
+from typing import Protocol
 
 from google.genai import types
 
@@ -29,13 +28,8 @@ from server.booking_engine import (
     verify_booking_record,
 )
 from server.doctor_search import EMPTY_MESSAGE, search_doctors_authoritative
-
 from server.environment import get_environment_config
-
-ROOT = Path(__file__).resolve().parent.parent
-HOSPITAL_PATH = ROOT / "data" / "hospital.json"
-
-_HOSPITAL_CACHE: dict = {"mtime": None, "data": None}
+from server.knowledge import knowledge
 
 _DIGIT_WORDS = {
     "0": "zero", "1": "one", "2": "two", "3": "three", "4": "four",
@@ -54,17 +48,6 @@ def format_phone_grouped(number: str) -> str:
     else:
         groups = [digits[i : i + 3] for i in range(0, len(digits), 3)]
     return ", ".join(" ".join(_DIGIT_WORDS[d] for d in g) for g in groups)
-
-
-def _load_hospital() -> dict:
-    """Load hospital.json once into RAM; refresh only if modified on disk."""
-    mtime = HOSPITAL_PATH.stat().st_mtime
-    if _HOSPITAL_CACHE["mtime"] == mtime and _HOSPITAL_CACHE["data"] is not None:
-        return _HOSPITAL_CACHE["data"]
-    data = json.loads(HOSPITAL_PATH.read_text(encoding="utf-8"))
-    _HOSPITAL_CACHE["mtime"] = mtime
-    _HOSPITAL_CACHE["data"] = data
-    return data
 
 
 def _resolve_unique_doctor(
@@ -95,7 +78,7 @@ def _resolve_unique_doctor(
 
 def get_hospital_info() -> dict:
     """Return verified hospital core info & grouped contact digits."""
-    h = _load_hospital()
+    h = knowledge.load()
     info = dict(h.get("1_hospital_information", {}))
     timings = dict(h.get("4_operational_timings", {}))
     info["appointments_spoken"] = format_phone_grouped(info.get("appointments", ""))
@@ -112,7 +95,7 @@ def get_hospital_info() -> dict:
 
 def list_departments(query: str = "") -> dict:
     q = (query or "").strip().lower()
-    depts = _load_hospital().get("2_departments", [])
+    depts = knowledge.load().get("2_departments", [])
     matches = [d["name"] for d in depts if not q or q in d["name"].lower()]
     return {
         "status": "AVAILABLE" if matches else "NOT_FOUND",
@@ -228,7 +211,7 @@ def get_test_prices(query: str) -> dict:
     q = (query or "").strip().lower()
     if not q:
         return {"status": "ERROR", "count": 0, "tests": [], "error": "Test or service name is required."}
-    services = _load_hospital().get("5_services_and_facilities", [])
+    services = knowledge.load().get("5_services_and_facilities", [])
     matches = [
         {
             "name": s.get("name"),
@@ -262,7 +245,7 @@ def search_services(query: str) -> dict:
 
 def route_enquiry(enquiry: str) -> dict:
     q = (enquiry or "").strip().lower()
-    routing = _load_hospital().get("6_patient_enquiry_routing", {})
+    routing = knowledge.load().get("6_patient_enquiry_routing", {})
     routes = routing.get("routes", [])
     matches = [
         r
@@ -408,7 +391,7 @@ TOOL_FUNCTIONS = {
 }
 
 
-def get_tool_declarations() -> list[types.Tool]:
+def _build_declarations() -> list[types.Tool]:
     """Return Gemini Live Tool declarations for the AI Appointment Desk."""
     return [
         types.Tool(
@@ -592,6 +575,41 @@ def get_tool_declarations() -> list[types.Tool]:
             ]
         )
     ]
+
+
+class ToolRegistry(Protocol):
+    @property
+    def enabled_ids(self) -> frozenset[str]: ...
+
+    def declarations(self, enabled: frozenset[str]) -> list[types.Tool]: ...
+
+    def execute(self, name: str, args: dict | None, enabled: frozenset[str]) -> dict: ...
+
+
+class HospitalToolRegistry:
+    def __init__(self):
+        self.enabled_ids = frozenset(item.name for item in _build_declarations()[0].function_declarations)
+        if not self.enabled_ids <= TOOL_FUNCTIONS.keys():
+            raise RuntimeError("A declared tool has no handler.")
+
+    def declarations(self, enabled: frozenset[str]) -> list[types.Tool]:
+        tools = _build_declarations()
+        tools[0].function_declarations = [
+            item for item in tools[0].function_declarations if item.name in enabled
+        ]
+        return tools
+
+    def execute(self, name: str, args: dict | None, enabled: frozenset[str]) -> dict:
+        if name not in enabled:
+            return {"status": "ERROR", "error": "Tool is not enabled for this call."}
+        return execute_tool(name, args)
+
+
+hospital_tools: ToolRegistry = HospitalToolRegistry()
+
+
+def get_tool_declarations() -> list[types.Tool]:
+    return hospital_tools.declarations(hospital_tools.enabled_ids)
 
 
 def execute_tool(name: str, args: dict | None) -> dict:

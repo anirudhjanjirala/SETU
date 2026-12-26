@@ -51,6 +51,9 @@ _WORD_FIXES = {
     "sikindaraabaad": "Secunderabad",
     "haidaraabaad": "Hyderabad",
     "halo": "Hello",
+    "nehaa": "Neha",
+    "neha": "Neha",
+    # Historical transcript compatibility entries retained for past call logs:
     "sraavani": "Sravani",
     "sraavanini": "Sravanini",
     "shraavanini": "Sravanini",

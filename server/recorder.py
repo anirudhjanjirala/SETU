@@ -1,4 +1,4 @@
-"""Full-call MP3 recorder mixing caller (16 kHz PCM16) and Sravani (24 kHz PCM16).
+"""Full-call MP3 recorder mixing caller (16 kHz PCM16) and Neha (24 kHz PCM16).
 
 - Zero extra Python dependencies (uses stdlib array + wave + installed ffmpeg).
 - Preserves real conversation timeline accurately using wall-clock monotonic offsets.
@@ -127,7 +127,7 @@ class CallRecorder:
             self.customer_voiced_ms += (len(samples) / MIX_SR) * 1000.0
 
     def add_agent_pcm16(self, pcm_24k: bytes) -> None:
-        """Append Sravani 24 kHz mono PCM16 chunk sequentially (gap-free)."""
+        """Append Neha 24 kHz mono PCM16 chunk sequentially (gap-free)."""
         if not pcm_24k or len(pcm_24k) < 2:
             return
         samples = array.array("h")

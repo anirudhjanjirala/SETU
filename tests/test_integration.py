@@ -124,7 +124,7 @@ def test_tools():
 
 def test_tenglish_and_web():
     print("\n=== 3. Tenglish Transliterator & Web Endpoints ===")
-    ten = telugu_to_tenglish("హలో అండి, యశోద హాస్పిటల్స్ సికింద్రాబాద్ నుంచి శ్రావణిని.")
+    ten = telugu_to_tenglish("హలో అండి, యశోద హాస్పిటల్స్ సికింద్రాబాద్ నుంచి నేహాను.")
     assert_true("tenglish_no_telugu_chars", all(not ("\u0C00" <= ch <= "\u0C7F") for ch in ten), ten)
 
     client = TestClient(app)

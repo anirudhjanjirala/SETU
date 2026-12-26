@@ -120,6 +120,10 @@ select {
 .app:not([data-phase="ringing"]) #ring, [data-phase="ringing"] > :not(#ring),
 .app .toolbar, .app .transcript, [data-phase="active"] #startBtn,
 [data-phase="active"] #again,[data-phase="idle"] #muteBtn,[data-phase="idle"] #endBtn {display:none}
+.employee-call-selector {display:grid;grid-template-columns:1fr;gap:7px;margin:8px 0 12px;padding:12px;border:1px solid #ffffff24;border-radius:14px;background:#ffffff0a}
+.employee-call-selector[hidden] {display:none}
+.employee-call-selector label {font-size:13px;color:#d2e9e6}
+.employee-call-selector select {width:100%;min-height:38px}
 #ring {text-align:center;padding:36px 0 14px}
 #ring small {color:#afd3d2;letter-spacing:.06em}
 #ring h1 {font-size:32px;margin:24px 0 0}

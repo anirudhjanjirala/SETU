@@ -15,12 +15,9 @@ Supports:
 from __future__ import annotations
 
 import hashlib
-import json
 import re
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-HOSPITAL_PATH = ROOT / "data" / "hospital.json"
+from server.knowledge import knowledge
 
 EMPTY_MESSAGE = "Naaku present list lo aa peru kanipinchatledhandi."
 
@@ -199,11 +196,11 @@ _DOCTOR_CACHE: dict = {"mtime": None, "doctors": []}
 
 def load_doctors() -> list[dict]:
     """Load and cache doctors in memory (invalidates only if hospital.json changes)."""
-    mtime = HOSPITAL_PATH.stat().st_mtime
+    mtime = knowledge.path.stat().st_mtime_ns
     if _DOCTOR_CACHE["mtime"] == mtime and _DOCTOR_CACHE["doctors"]:
         return _DOCTOR_CACHE["doctors"]
 
-    data = json.loads(HOSPITAL_PATH.read_text(encoding="utf-8"))
+    data = knowledge.load()
     out: list[dict] = []
     for doc in data.get("3_doctors", []):
         name = str(doc.get("name", "")).strip()
