@@ -39,11 +39,13 @@ def _dec(value: str | Decimal | int) -> Decimal:
 
 
 def _get_or_create_wallet(db: Session, workspace_id: UUID, currency: str = "INR") -> WorkspaceWallet:
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    db.execute(
+        pg_insert(WorkspaceWallet)
+        .values(workspace_id=workspace_id, currency=currency)
+        .on_conflict_do_nothing(index_elements=["workspace_id"])
+    )
     w = db.scalar(select(WorkspaceWallet).where(WorkspaceWallet.workspace_id == workspace_id).with_for_update())
-    if not w:
-        w = WorkspaceWallet(workspace_id=workspace_id, currency=currency)
-        db.add(w)
-        db.flush()
     return w
 
 
@@ -107,10 +109,29 @@ def reserve_credits(
         return {"duplicate": True, "reservation_id": str(existing.id), "status": existing.status,
                 "amount": str(existing.amount)}
     wallet = _get_or_create_wallet(db, workspace_id)
-    if wallet.daily_spend_limit is not None and wallet.total_consumed + wallet.reserved_credits + amount > wallet.daily_spend_limit:
-        raise HTTPException(409, "Workspace daily spend limit reached.")
-    if wallet.monthly_spend_limit is not None and wallet.total_consumed + wallet.reserved_credits + amount > wallet.monthly_spend_limit:
-        raise HTTPException(409, "Workspace monthly spend limit reached.")
+    now_utc = datetime.now(timezone.utc)
+    if wallet.daily_spend_limit is not None:
+        day_start = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+        today_spent = db.scalar(
+            select(func.coalesce(func.sum(-WalletLedger.amount), Decimal("0.0000"))).where(
+                WalletLedger.workspace_id == workspace_id,
+                WalletLedger.entry_type == "settlement",
+                WalletLedger.occurred_at >= day_start,
+            )
+        ) or Decimal("0.0000")
+        if today_spent + wallet.reserved_credits + amount > wallet.daily_spend_limit:
+            raise HTTPException(409, "Workspace daily spend limit reached.")
+    if wallet.monthly_spend_limit is not None:
+        month_start = now_utc.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        month_spent = db.scalar(
+            select(func.coalesce(func.sum(-WalletLedger.amount), Decimal("0.0000"))).where(
+                WalletLedger.workspace_id == workspace_id,
+                WalletLedger.entry_type == "settlement",
+                WalletLedger.occurred_at >= month_start,
+            )
+        ) or Decimal("0.0000")
+        if month_spent + wallet.reserved_credits + amount > wallet.monthly_spend_limit:
+            raise HTTPException(409, "Workspace monthly spend limit reached.")
     if wallet.available_credits < amount:
         raise HTTPException(409, "Insufficient available credits.")
     wallet.available_credits -= amount

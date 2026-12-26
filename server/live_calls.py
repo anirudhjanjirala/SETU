@@ -171,13 +171,36 @@ def consume_call_ticket(db, token: str) -> CallTicket:
         raise HTTPException(401, "Call ticket is invalid, expired or already used.")
     ticket_user = db.get(User, row.user_id)
     session = db.get(LoginSession, row.session_digest)
-    if not ticket_user or not ticket_user.active or not session or session.user_id != row.user_id or session.expires <= int(datetime.now(timezone.utc).timestamp()):
+    if (
+        not ticket_user
+        or not ticket_user.active
+        or not session
+        or session.user_id != row.user_id
+        or session.revoked_at is not None
+        or session.expires <= int(datetime.now(timezone.utc).timestamp())
+    ):
         raise HTTPException(403, "Workspace call access is no longer active.")
     scope(db, "app.user_id", row.user_id)
     membership = db.get(Membership, (row.workspace_id, row.user_id))
     if not membership or not membership.active:
         raise HTTPException(403, "Workspace call access is no longer active.")
     scope(db, "app.tenant_id", row.workspace_id)
+    from server.models import RolePermission
+    effective_perms = set(db.scalars(select(RolePermission.permission).where(RolePermission.role == membership.role)))
+    from server.security_models import CustomRole, WorkspaceRoleAssignment
+    c_ids = list(db.scalars(select(WorkspaceRoleAssignment.custom_role_id).where(
+        WorkspaceRoleAssignment.workspace_id == row.workspace_id,
+        WorkspaceRoleAssignment.user_id == row.user_id,
+    )))
+    if c_ids:
+        for cr in db.scalars(select(CustomRole).where(
+            CustomRole.workspace_id == row.workspace_id,
+            CustomRole.id.in_(c_ids),
+            CustomRole.archived.is_(False),
+        )):
+            effective_perms.update(p for p in (cr.permissions or []) if isinstance(p, str))
+    if "calls.manage" not in effective_perms:
+        raise HTTPException(403, "Call permission is no longer granted.")
     workspace = db.get(Workspace, row.workspace_id)
     employee = db.get(Employee, (row.workspace_id, row.employee_id))
     version = db.get(EmployeeVersion, (row.workspace_id, row.employee_version_id))

@@ -213,11 +213,11 @@ def extract_xlsx(data: bytes) -> ExtractionResult:
                 return ExtractionResult(status="FAILED", error_detail="XLSX missing xl/workbook.xml.")
             shared: list[str] = []
             if "xl/sharedStrings.xml" in names:
-                sroot = _safe_xml(zf.read("xl/sharedStrings.xml"))
+                sroot = _safe_xml(_safe_read_zip_entry(zf, "xl/sharedStrings.xml"))
                 for si in sroot:
                     if si.tag.endswith("}si") or si.tag == "si":
                         shared.append("".join(el.text or "" for el in si.iter() if el.tag.endswith("}t") or el.tag == "t"))
-            wb_root = _safe_xml(zf.read("xl/workbook.xml"))
+            wb_root = _safe_xml(_safe_read_zip_entry(zf, "xl/workbook.xml"))
             sheet_names: list[str] = []
             for el in wb_root.iter():
                 if el.tag.endswith("}sheet") or el.tag == "sheet":
@@ -227,7 +227,7 @@ def extract_xlsx(data: bytes) -> ExtractionResult:
             sheets_meta: list[dict] = []
             for idx, sfile in enumerate(sheet_files):
                 sname = sheet_names[idx] if idx < len(sheet_names) else Path(sfile).stem
-                root = _safe_xml(zf.read(sfile))
+                root = _safe_xml(_safe_read_zip_entry(zf, sfile))
                 rows: list[list[str]] = []
                 for row_el in root.iter():
                     if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
