@@ -222,6 +222,33 @@ Every workspace-owned table enforces:
 - `USING (workspace_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)`
 - Startup verification in `server/database.py` (`check_database()`) confirms exact Alembic head **`0022`**, unprivileged `voice_runtime` role, and active forced RLS on every listed table.
 
+### Universal CRM Schema (17 Tenant-Isolated Tables)
+Full column-level schema, constraints, indexes & REST API table: [docs/CRM_SCHEMA_REFERENCE.md](docs/CRM_SCHEMA_REFERENCE.md).
+
+```mermaid
+erDiagram
+    workspaces ||--o{ crm_companies : owns
+    workspaces ||--o{ crm_contacts : owns
+    workspaces ||--o{ crm_pipelines : owns
+    workspaces ||--o{ crm_objects : defines
+    crm_companies ||--o{ crm_contacts : employs
+    crm_contacts ||--o{ crm_leads : generates
+    crm_contacts ||--o{ crm_deals : associates
+    crm_contacts ||--o{ crm_contact_tags : tagged
+    crm_tags ||--o{ crm_contact_tags : applied
+    crm_contacts ||--o{ crm_notes : has
+    crm_contacts ||--o{ crm_tasks : has
+    crm_contacts ||--o{ crm_followups : has
+    crm_contacts ||--o{ crm_sources : linked_from
+    crm_contacts ||--o{ crm_activities : timeline
+    crm_pipelines ||--o{ crm_stages : contains
+    crm_stages ||--o{ crm_deals : stage
+    crm_objects ||--o{ crm_fields : schema
+    crm_objects ||--o{ crm_records : instances
+```
+
+All CRM tables use composite `(workspace_id, id)` primary keys, `ON DELETE RESTRICT` workspace-scoped foreign keys, optional `branch_id`, soft-archiving (`archived = true`), custom JSONB fields (`crm_fields`), custom business objects (`crm_objects` / `crm_records`), and industry-specific display labels (`crm_labels`).
+
 ---
 
 ## 7. Core Modules & Capabilities
@@ -447,6 +474,7 @@ Get-ChildItem web\*.js | ForEach-Object { node --check $_.FullName }
 
 ## 14. Documentation Index
 - [Security Policy](SECURITY.md)
+- [Universal CRM Schema Reference](docs/CRM_SCHEMA_REFERENCE.md)
 - [Final Acceptance Report](docs/FINAL_ACCEPTANCE_REPORT.md)
 - [Final Master Execution Tracker](docs/FINAL_MASTER_EXECUTION_TRACKER.md)
 - [Final Browser Verification](docs/FINAL_BROWSER_VERIFICATION.md)
