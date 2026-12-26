@@ -23,6 +23,7 @@ ws_ops_router = APIRouter(prefix="/api/v1/workspaces/{workspace_id}", dependenci
 
 @platform_ops_router.get("/overview")
 def ops_overview(admin: Admin, db: DB):
+    admin.require("platform.health.read")
     redis_info = redis_status()
     db_ok = True
     try:
@@ -47,6 +48,7 @@ def ops_overview(admin: Admin, db: DB):
 
 @platform_ops_router.get("/workers")
 def ops_workers(admin: Admin, db: DB):
+    admin.require("platform.health.read")
     rows = db.execute(text("""
         SELECT workspace_id, worker_id, worker_type, health_status, active_jobs, failed_jobs, queue_depth, last_heartbeat
         FROM worker_heartbeats ORDER BY last_heartbeat DESC LIMIT 50
@@ -56,6 +58,7 @@ def ops_workers(admin: Admin, db: DB):
 
 @platform_ops_router.get("/queues")
 def ops_queues(admin: Admin, db: DB):
+    admin.require("platform.health.read")
     rows = db.execute(text("""
         SELECT job_type, status, count(*) AS cnt
         FROM platform_jobs GROUP BY job_type, status ORDER BY job_type, status
@@ -65,6 +68,7 @@ def ops_queues(admin: Admin, db: DB):
 
 @platform_ops_router.get("/database")
 def ops_database(admin: Admin, db: DB):
+    admin.require("platform.health.read")
     rev = db.scalar(text("SELECT version_num FROM alembic_version"))
     conns = int(db.scalar(text("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()")) or 0)
     size_bytes = int(db.scalar(text("SELECT pg_database_size(current_database())")) or 0)
@@ -73,6 +77,7 @@ def ops_database(admin: Admin, db: DB):
 
 @platform_ops_router.get("/capacity")
 def ops_capacity(admin: Admin, db: DB):
+    admin.require("platform.health.read")
     rows = db.execute(text("""
         SELECT workspace_id, scope_type, scope_ref, max_concurrent, max_per_minute
         FROM capacity_limits ORDER BY scope_type, scope_ref LIMIT 100
@@ -82,6 +87,7 @@ def ops_capacity(admin: Admin, db: DB):
 
 @platform_ops_router.get("/alerts")
 def ops_alerts(admin: Admin, db: DB):
+    admin.require("platform.health.read")
     rows = db.execute(text("""
         SELECT id, severity, source, title, status, created_at FROM operational_alerts
         ORDER BY created_at DESC LIMIT 100
@@ -91,11 +97,13 @@ def ops_alerts(admin: Admin, db: DB):
 
 @platform_ops_router.get("/storage")
 def ops_storage(admin: Admin, db: DB):
+    admin.require("platform.health.read")
     return {"encrypted_local_configured": bool(os.getenv("SECURITY_ENCRYPTION_KEY", "").strip()), "legacy_bytes": _storage_bytes(), "s3_status": "UNCONFIGURED"}
 
 
 @platform_ops_router.get("/events")
 def ops_events(admin: Admin, db: DB):
+    admin.require("platform.audit.read")
     rows = db.execute(text("""
         SELECT id, occurred_at, event, target_type, reason FROM platform_audit
         ORDER BY occurred_at DESC LIMIT 50

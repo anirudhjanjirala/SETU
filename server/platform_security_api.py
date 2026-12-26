@@ -171,6 +171,8 @@ def list_support_access(admin: Admin, db: DB, status: str | None = Query(default
 
 @router.post("/support-access", status_code=201)
 def create_support_access(body: SupportAccessCreateBody, admin: Admin, db: DB):
+    if admin.staff.role not in {"Super Admin", "Operations Admin", "Support Admin"}:
+        raise HTTPException(403, "Support access requests require Super, Operations, or Support Admin role.")
     req = SupportAccessRequest(
         workspace_id=body.workspace_id,
         requested_by=admin.user.id,
@@ -217,6 +219,7 @@ def transition_support_access(req_id: UUID, body: SupportAccessTransitionBody, a
 
 @router.get("/audit")
 def list_security_audit(admin: Admin, db: DB):
+    admin.require("platform.audit.read")
     rows = db.scalars(
         select(PlatformAudit).order_by(PlatformAudit.occurred_at.desc()).limit(100)
     ).all()

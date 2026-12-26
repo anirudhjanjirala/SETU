@@ -26,7 +26,9 @@ from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from server.database import scope, transaction
-from server.identity import DB, local, protect_write
+from server.identity import DB, _global_policy, _verify_mfa_or_recovery, local, protect_write
+from server.security_crypto import parse_device_label
+from server.security_models import UserMfa
 from server.models import (
     Branch, FeatureDefault, LoginSession, Membership, PlatformAudit,
     PlatformLoginAttempt, PlatformRole, PlatformRolePermission,
@@ -75,8 +77,16 @@ def current_platform_session(request: Request, db: DB) -> PlatformSession:
     if not token:
         raise HTTPException(401, "Platform administrator sign-in required.")
     session = db.get(PlatformSession, _digest(token))
-    if not session or session.expires <= int(time.time()):
+    if not session or session.revoked_at is not None or session.expires <= int(time.time()):
         raise HTTPException(401, "Platform session expired or invalid.")
+    pol = _global_policy(db)
+    idle_seconds = max(300, int(pol.get("idle_timeout_minutes", 120)) * 60)
+    if session.last_active_at and (datetime.now(timezone.utc) - session.last_active_at).total_seconds() > idle_seconds:
+        session.revoked_at = datetime.now(timezone.utc)
+        session.revoked_reason = "idle_timeout"
+        session.expires = int(time.time())
+        raise HTTPException(401, "Platform session expired due to inactivity.")
+    session.last_active_at = datetime.now(timezone.utc)
     return session
 
 
@@ -99,6 +109,7 @@ class AdminCredentials(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: EmailStr
     password: SecretStr
+    mfa_code: str | None = Field(default=None, max_length=32)
 
 
 class BusinessStatusUpdate(BaseModel):
@@ -153,13 +164,37 @@ def platform_login(body: AdminCredentials, db: DB, request: Request, response: R
                reason="Invalid credentials or not an active platform administrator")
         return JSONResponse({"detail": "Invalid platform administrator credentials."}, status_code=401)
 
+    pol = _global_policy(db)
+    mfa = db.get(UserMfa, user.id)
+    if mfa and mfa.status == "enabled":
+        if not body.mfa_code:
+            _audit(db, user.id, "platform.mfa.challenge_required")
+            return JSONResponse({"detail": "MFA code required.", "mfa_required": True}, status_code=401)
+        if not _verify_mfa_or_recovery(db, user.id, mfa, body.mfa_code):
+            if not throttle:
+                throttle = PlatformLoginAttempt(key=email, failed_count=0)
+                db.add(throttle)
+            throttle.failed_count = (throttle.failed_count or 0) + 1
+            throttle.updated_at = datetime.now(timezone.utc)
+            if throttle.failed_count >= MAX_FAILED_ATTEMPTS:
+                throttle.locked_until = now + LOCKOUT_SECONDS
+            _audit(db, user.id, "platform.mfa.challenge_failed")
+            return JSONResponse({"detail": "Invalid MFA or recovery code.", "mfa_required": True}, status_code=401)
+    elif pol.get("require_platform_mfa"):
+        _audit(db, user.id, "platform.mfa.required_not_enrolled")
+        return JSONResponse({"detail": "MFA enrollment is required by platform policy.", "mfa_enrollment_required": True}, status_code=403)
+
     if throttle:
         db.delete(throttle)
     prev = db.get(PlatformSession, _digest(request.cookies.get(PLATFORM_COOKIE, "")))
     if prev:
         db.delete(prev)
+    ua = (request.headers.get("User-Agent") or "")[:256]
     token = secrets.token_urlsafe(32)
-    db.add(PlatformSession(digest=_digest(token), user_id=user.id, expires=now + PLATFORM_SESSION_SECONDS))
+    db.add(PlatformSession(
+        digest=_digest(token), user_id=user.id, expires=now + PLATFORM_SESSION_SECONDS,
+        device_label=parse_device_label(ua), user_agent=ua,
+    ))
     _audit(db, user.id, "platform.auth.login", target_type="user", target_id=user.id)
     response.set_cookie(
         PLATFORM_COOKIE, token, httponly=True, samesite="strict", path="/api/platform",

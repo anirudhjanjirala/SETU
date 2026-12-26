@@ -216,6 +216,54 @@ class Phase24SecurityPrivacyTests(test_phase2.Foundation):
             self.assertEqual(tr.status_code, 200)
             self.assertEqual(tr.json()["status"], expected)
 
+    def test_02_security_hardening_headers_lockout_platform_mfa_and_rbac(self):
+        # 1. HTTP Security Headers
+        cfg = self.owner_client.get("/api/config")
+        self.assertEqual(cfg.headers.get("x-content-type-options"), "nosniff")
+        self.assertEqual(cfg.headers.get("x-frame-options"), "DENY")
+        self.assertEqual(cfg.headers.get("referrer-policy"), "strict-origin-when-cross-origin")
+        self.assertIn("camera=()", cfg.headers.get("permissions-policy", ""))
+
+        # 2. Business login brute-force lockout (5 fails -> 6th returns 429)
+        bf_email = f"bf-{uuid4().hex[:6]}@example.com"
+        self._register_and_login(TestClient(self.app), bf_email, "CorrectStrong!123")
+        bf_client = TestClient(self.app)
+        for _ in range(5):
+            r = bf_client.post("/api/v1/auth/login", headers=H, json={"email": bf_email, "password": "WrongPassword!999"})
+            self.assertEqual(r.status_code, 401)
+        locked = bf_client.post("/api/v1/auth/login", headers=H, json={"email": bf_email, "password": "CorrectStrong!123"})
+        self.assertEqual(locked.status_code, 429)
+
+        # 3. Platform admin MFA enforcement when staff enables MFA
+        from server.security_crypto import totp_code
+        p_c = TestClient(self.app)
+        p_email = f"pmfa-{uuid4().hex[:6]}@example.com"
+        p_pw = "PlatMfaStrong!123"
+        p_uid = self._register_and_login(p_c, p_email, p_pw)
+        en = p_c.post("/api/v1/auth/mfa/enroll", headers=H, json={"current_password": p_pw})
+        secret = en.json()["manual_secret"]
+        vf = p_c.post("/api/v1/auth/mfa/verify", headers=H, json={"code": totp_code(secret)})
+        self.assertEqual(vf.status_code, 200)
+        p_rec_code = vf.json()["recovery_codes"][0]
+        with Session(self.admin) as db:
+            with db.begin():
+                db.execute(text("INSERT INTO platform_staff (user_id, role, active) VALUES (:uid, 'Read-only Analyst', true)"), {"uid": p_uid})
+        p_adm = TestClient(self.app)
+        res_no_mfa = p_adm.post("/api/platform/v1/auth/login", headers=H, json={"email": p_email, "password": p_pw})
+        self.assertEqual(res_no_mfa.status_code, 401)
+        self.assertTrue(res_no_mfa.json().get("mfa_required"))
+        # Same TOTP step already consumed at enrollment -> replay blocked (401)
+        res_replay = p_adm.post("/api/platform/v1/auth/login", headers=H, json={"email": p_email, "password": p_pw, "mfa_code": totp_code(secret)})
+        self.assertEqual(res_replay.status_code, 401)
+        # Valid single-use recovery code -> 200
+        res_ok = p_adm.post("/api/platform/v1/auth/login", headers=H, json={"email": p_email, "password": p_pw, "mfa_code": p_rec_code})
+        self.assertEqual(res_ok.status_code, 200)
+        # 4. Granular RBAC: Read-only Analyst denied creating support-access request
+        denied_sa = p_adm.post("/api/platform/v1/security/support-access", headers=H, json={
+            "workspace_id": str(uuid4()), "purpose": "Unauthorized test", "duration_minutes": 30,
+        })
+        self.assertEqual(denied_sa.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

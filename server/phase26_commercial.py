@@ -313,6 +313,7 @@ def record_lifecycle(body: LifecycleBody, access: Authorized, db: DB):
 
 @platform_fin_router.get("/commercial-summary")
 def platform_commercial_summary(admin: Admin, db: DB):
+    admin.require("platform.finance.read")
     inv_cnt = int(db.scalar(text("SELECT count(*) FROM billing_invoices")) or 0)
     inv_test = int(db.scalar(text("SELECT count(*) FROM billing_invoices WHERE is_test_document=true")) or 0)
     ord_sim = int(db.scalar(text("SELECT count(*) FROM payment_orders WHERE is_simulated=true")) or 0)

@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from server.database import scope, transaction
-from server.models import IdentityAudit, LoginSession, User
+from server.models import IdentityAudit, LoginSession, PlatformLoginAttempt, User
 from server.security_crypto import (
     EncryptionKeyMissingError,
     build_otpauth_uri,
@@ -177,6 +177,13 @@ def current_session(request: Request, db: DB):
     session = db.get(LoginSession, digest(request.cookies.get(COOKIE, "")))
     if not session or session.revoked_at is not None or session.expires <= time.time():
         raise HTTPException(401, "Sign in required.")
+    pol = _global_policy(db)
+    idle_seconds = max(300, int(pol.get("idle_timeout_minutes", 120)) * 60)
+    if session.last_active_at and (_now() - session.last_active_at).total_seconds() > idle_seconds:
+        session.revoked_at = _now()
+        session.revoked_reason = "idle_timeout"
+        session.expires = int(time.time())
+        raise HTTPException(401, "Session expired due to inactivity.")
     user = db.get(User, session.user_id)
     if not user or not user.active:
         raise HTTPException(401, "Sign in required.")
@@ -208,10 +215,32 @@ def register(body: Credentials, db: DB):
 
 @router.post("/login")
 def login(body: Credentials, db: DB, request: Request, response: Response):
+    email = body.email.casefold()
+    pol = _global_policy(db)
+    max_attempts = max(3, int(pol.get("max_failed_attempts", 5)))
+    lockout_secs = max(60, int(pol.get("lockout_seconds", 900)))
+    now_ts = int(time.time())
+    throttle_key = f"biz:{email}"[:320]
+    throttle = db.get(PlatformLoginAttempt, throttle_key)
+    if throttle and throttle.locked_until and throttle.locked_until > now_ts:
+        db.add(IdentityAudit(event="login.throttled"))
+        raise HTTPException(429, "Too many failed attempts. Try again later.")
+
+    def _record_failure(actor_id: UUID | None = None, event_name: str = "login.failed") -> None:
+        nonlocal throttle
+        if not throttle:
+            throttle = PlatformLoginAttempt(key=throttle_key, failed_count=0)
+            db.add(throttle)
+        throttle.failed_count = (throttle.failed_count or 0) + 1
+        throttle.updated_at = _now()
+        if throttle.failed_count >= max_attempts:
+            throttle.locked_until = now_ts + lockout_secs
+        db.add(IdentityAudit(actor_id=actor_id, event=event_name))
+
     password = body.password.get_secret_value()
-    user = provider.verify(db, body.email.casefold(), password) if len(password) <= 256 else None
+    user = provider.verify(db, email, password) if len(password) <= 256 else None
     if not user:
-        db.add(IdentityAudit(event="login.failed"))
+        _record_failure(None, "login.failed")
         return JSONResponse({"detail": "Invalid credentials or inactive account."}, status_code=401)
     # MFA challenge check if enabled
     mfa = db.get(UserMfa, user.id)
@@ -220,19 +249,33 @@ def login(body: Credentials, db: DB, request: Request, response: Response):
             db.add(IdentityAudit(actor_id=user.id, event="mfa.challenge_required"))
             return JSONResponse({"detail": "MFA code required.", "mfa_required": True}, status_code=401)
         if not _verify_mfa_or_recovery(db, user.id, mfa, body.mfa_code):
-            db.add(IdentityAudit(actor_id=user.id, event="mfa.challenge_failed"))
+            _record_failure(user.id, "mfa.challenge_failed")
             return JSONResponse({"detail": "Invalid MFA or recovery code.", "mfa_required": True}, status_code=401)
+    if throttle:
+        db.delete(throttle)
     previous = db.get(LoginSession, digest(request.cookies.get(COOKIE, "")))
     if previous:
         db.delete(previous)
-    pol = _global_policy(db)
     ttl = max(60, int(pol.get("session_ttl_minutes", 480)) * 60)
+    max_sessions = max(1, int(pol.get("max_active_sessions", 10)))
+    active_sessions = db.scalars(
+        select(LoginSession)
+        .where(LoginSession.user_id == user.id, LoginSession.revoked_at.is_(None), LoginSession.expires > now_ts)
+        .order_by(LoginSession.last_active_at.desc())
+    ).all()
+    if len(active_sessions) >= max_sessions:
+        for old_sess in active_sessions[max_sessions - 1 :]:
+            old_sess.revoked_at = _now()
+            old_sess.revoked_reason = "max_sessions_exceeded"
+            old_sess.expires = now_ts
+            publish_revocation(db, scope="session", session_digest=old_sess.digest, reason="max_sessions_exceeded")
+            ws_registry.revoke_session(old_sess.digest, "max_sessions_exceeded")
     ua = (request.headers.get("User-Agent") or "")[:256]
     token = secrets.token_urlsafe(32)
     sess = LoginSession(
         digest=digest(token),
         user_id=user.id,
-        expires=int(time.time()) + ttl,
+        expires=now_ts + ttl,
         created_at=_now(),
         last_active_at=_now(),
         device_label=parse_device_label(ua),
@@ -328,6 +371,7 @@ def revoke_all_sessions(db: DB, response: Response, session: Annotated[LoginSess
 
 @router.post("/logout")
 def logout(db: DB, response: Response, session: Annotated[LoginSession, Depends(current_session)]):
+    publish_revocation(db, scope="session", session_digest=session.digest, reason="logout")
     ws_registry.revoke_session(session.digest, "logout")
     db.delete(session)
     response.delete_cookie(COOKIE, path="/api")

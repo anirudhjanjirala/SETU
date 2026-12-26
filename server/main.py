@@ -135,6 +135,17 @@ if app.state.mode == "postgres":
     app.include_router(ws_ops_router)
     app.include_router(ws_comm_router)
     app.include_router(platform_fin_router)
+
+    @app.middleware("http")
+    async def security_headers_middleware(request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), payment=()")
+        if os.getenv("APP_ENV", "development").strip().lower() == "production":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
     app.include_router(employee_router)
     app.include_router(calls_router)
     app.include_router(telephony_router)
