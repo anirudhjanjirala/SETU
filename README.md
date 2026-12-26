@@ -251,8 +251,14 @@ Every workspace-owned table enforces:
 ---
 
 ## 9. Security, Privacy & Encrypted Storage
-- **Argon2id** password hashing (`argon2-cffi`).
-- **RFC 6238 TOTP MFA** with **Fernet-encrypted secrets** (`cryptography`), **8 single-use hashed recovery codes**, and replay-step protection.
+See full policy in [SECURITY.md](SECURITY.md) (also shown in GitHub's **Security** tab).
+
+- **Argon2id** password hashing (`argon2-cffi`) with timing-safe dummy verification.
+- **Brute-force lockout (Business + Platform):** Locks accounts after 5 failed attempts (`429 Too Many Requests`), including repeated wrong MFA codes.
+- **RFC 6238 TOTP MFA (Business + Platform):** Fernet-encrypted secrets (`cryptography`), `last_used_step` replay blocking, 8 single-use SHA-256 recovery codes, and `require_platform_mfa` policy enforcement.
+- **Session Hardening:** `HttpOnly`, `SameSite=Strict`, `Secure` (in production), separate `platform_session` cookie, explicit `revoked_at` checks, enforced `idle_timeout_minutes` & `max_active_sessions` caps, and cross-process PG `LISTEN/NOTIFY` revocation on logout/revoke/password change/reset.
+- **HTTP Security Headers Middleware:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), geolocation=(), payment=()`, and production `HSTS`.
+- **Granular Platform RBAC:** Operations (`platform.health.read`), audit/events (`platform.audit.read`), finance (`platform.finance.read`), and role-restricted support-access requests.
 - **Encrypted Private Storage:** Workspace-isolated Fernet object store (`EncryptedLocalStorage`) that **fails closed** when `SECURITY_ENCRYPTION_KEY` is missing, plus SHA-256 integrity checks and append-only `storage_access_audit`.
 - **Custom Roles:** Workspace-scoped grouped permissions with branch scoping and effective-permission previews.
 - **Legal Hold & Retention:** Dry-run preview and execute modes respect per-object and workspace-wide legal holds while preserving immutable financial ledger and audit tables.
@@ -429,9 +435,9 @@ Get-ChildItem web\*.js | ForEach-Object { node --check $_.FullName }
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p test_phase11_12.py -v
 ```
 
-### Verified Checkpoint (`2026-12-26`, Alembic `0022`)
+### Verified Checkpoint (`2026-12-26`, Alembic `0022`, Security Hardening `9863ecf`)
 - **Offline suites:** 9/9 passed (live Gemini skipped)
-- **PostgreSQL 17 suites:** 132 total test executions passed across 11 suites on `0022` (plus `test_phase3.py` 16/16 on `0021`; each `Foundation` subclass inherits 6 Phase 2 tests)
+- **PostgreSQL 17 suites:** `test_phase24_security_privacy.py` **11/11** (includes security headers, brute-force `429`, platform MFA challenge, replay block `401`, recovery code `200`, granular RBAC `403`), `test_phase11_12.py` **11/11**, `test_phase25_26_28.py` **10/10**, plus full regression across Phases 3–23 (each `Foundation` subclass inherits 6 Phase 2 tests)
 - **Migration rollbacks:** `0021 → 0020 → 0019 → 0021` OK, `0022 → 0021 → 0022` OK
 - **Backup & restore drill:** `ok: true` (`505,639` bytes, rev `0022` parity)
 - **Browser acceptance:** Business & Admin routes verified across 7 viewports (`360×800` → `1920×1080`), Light/Dark/System themes, `0` console errors.
@@ -440,6 +446,7 @@ Get-ChildItem web\*.js | ForEach-Object { node --check $_.FullName }
 ---
 
 ## 14. Documentation Index
+- [Security Policy](SECURITY.md)
 - [Final Acceptance Report](docs/FINAL_ACCEPTANCE_REPORT.md)
 - [Final Master Execution Tracker](docs/FINAL_MASTER_EXECUTION_TRACKER.md)
 - [Final Browser Verification](docs/FINAL_BROWSER_VERIFICATION.md)
