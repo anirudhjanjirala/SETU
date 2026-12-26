@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import socket
 import urllib.parse
 from typing import Any
 
@@ -46,8 +47,21 @@ INTEGRATION_CATALOG = [
 ]
 
 
-def validate_webhook_url(url: str) -> tuple[bool, str]:
-    """Enforce SSRF protection: reject private IPs, loopback, link-local, and non-HTTP(S) schemes."""
+def _is_blocked_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
+        ip_obj = ip_obj.ipv4_mapped
+    return (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_reserved
+        or ip_obj.is_multicast
+        or ip_obj.is_unspecified
+    )
+
+
+def validate_webhook_url(url: str, *, resolve_dns: bool = True) -> tuple[bool, str]:
+    """Enforce SSRF protection: reject private/loopback/link-local IPs including DNS resolution & IPv4-mapped IPv6."""
     try:
         parsed = urllib.parse.urlparse((url or "").strip())
     except Exception:
@@ -59,10 +73,20 @@ def validate_webhook_url(url: str) -> tuple[bool, str]:
         return False, "Loopback and local destinations are blocked for security."
     try:
         ip = ipaddress.ip_address(host)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        if _is_blocked_ip(ip):
             return False, "Private/internal IP addresses are blocked (SSRF protection)."
+        return True, "ok"
     except ValueError:
         pass
+    if resolve_dns:
+        try:
+            infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+            for info in infos:
+                resolved_ip = ipaddress.ip_address(info[4][0])
+                if _is_blocked_ip(resolved_ip):
+                    return False, "Webhook hostname resolves to a blocked internal IP (SSRF protection)."
+        except socket.gaierror:
+            return False, "Webhook hostname could not be resolved."
     return True, "ok"
 
 

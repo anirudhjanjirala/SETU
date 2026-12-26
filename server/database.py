@@ -101,15 +101,26 @@ async def lifespan(app: FastAPI):
     if app.state.mode == "local":
         yield
         return
-    engine = make_engine(os.getenv("DATABASE_URL", ""))
+    db_url = os.getenv("DATABASE_URL", "")
+    engine = make_engine(db_url)
+    listener = None
     try:
         try:
             check_database(engine)
         except SQLAlchemyError:
             raise RuntimeError("Database unavailable. Check DATABASE_URL, grants and migrations.") from None
         app.state.engine = engine
+        try:
+            from server.coordination import PostgresRevocationListener
+            listener = PostgresRevocationListener(db_url)
+            listener.start()
+            app.state.revocation_listener = listener
+        except Exception:
+            listener = None
         yield
     finally:
+        if listener is not None:
+            listener.stop()
         engine.dispose()
 
 

@@ -85,6 +85,26 @@ def employee_calls_enabled() -> bool:
 app = FastAPI(title="Neha · Yashoda Hospitals Secunderabad", lifespan=lifespan)
 app.state.mode = database_mode()
 app.get("/health")(health)
+
+
+@app.middleware("http")
+async def security_headers_middleware(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), payment=()")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; media-src 'self' blob:; connect-src 'self' ws: wss:; "
+        "frame-ancestors 'none'; base-uri 'self'",
+    )
+    if os.getenv("APP_ENV", "development").strip().lower() == "production":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    return response
+
+
 if app.state.mode == "postgres":
     from server.billing import admin_router as billing_admin_router, user_router as billing_user_router
     from server.crm import router as crm_router
@@ -135,17 +155,6 @@ if app.state.mode == "postgres":
     app.include_router(ws_ops_router)
     app.include_router(ws_comm_router)
     app.include_router(platform_fin_router)
-
-    @app.middleware("http")
-    async def security_headers_middleware(request, call_next):
-        response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("Permissions-Policy", "camera=(), geolocation=(), payment=()")
-        if os.getenv("APP_ENV", "development").strip().lower() == "production":
-            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        return response
     app.include_router(employee_router)
     app.include_router(calls_router)
     app.include_router(telephony_router)
@@ -636,8 +645,8 @@ async def handle_ws_session(ws: WebSocket, *, provider_override: VoiceProvider |
                                     evidence={"matched_phrase": matched_phrase},
                                     recorded_by=employee_ticket.user_id,
                                 ))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        print(f"[consent] failed to persist mid-call withdrawal for {call_id}: {type(exc).__name__}", flush=True)
                 await safe_send_json({
                     "type": "consent_withdrawn",
                     "purpose": "recording",
@@ -1159,7 +1168,7 @@ async def handle_ws_session(ws: WebSocket, *, provider_override: VoiceProvider |
         rt.cleanup()
         audio_file: str | None = None
         if employee_ticket:
-            if employee_ticket.recording_enabled:
+            if employee_ticket.recording_enabled and not consent_withdrawn:
                 with contextlib.suppress(Exception):
                     audio_file = await asyncio.to_thread(recorder.save_mp3)
             final_status = ("failed" if session_start_result.startswith("failed:") else
@@ -1168,7 +1177,7 @@ async def handle_ws_session(ws: WebSocket, *, provider_override: VoiceProvider |
                 update_employee_call(employee_ticket, status=final_status,
                     error_category=session_start_result.split(":", 1)[1] if final_status == "failed" else None,
                     recording_ref=audio_file,
-                    transcript=transcript_log if employee_ticket.transcript_enabled else None)
+                    transcript=transcript_log if (employee_ticket.transcript_enabled and not consent_withdrawn) else None)
             with contextlib.suppress(Exception):
                 from server.database import scope
                 from sqlalchemy import text as sa_text

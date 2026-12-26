@@ -116,7 +116,19 @@ class Phase25To28IntegrationTests(test_phase2.Foundation):
                 self.assertIsNotNone(c2)
                 self.assertEqual(fail_job(db, wid, c2["id"], "SimulatedError", attempts=2, max_attempts=2), "dead_letter")
 
-                # Enqueue & run a real post_call_analysis job (note: verify intel_analyses schema check gracefully)
+                # Enqueue & run a real post_call_analysis job (verifies exact intel_analyses schema!)
+                j_pca = enqueue_job(db, workspace_id=wid, job_type="post_call_analysis", idempotency_key="idem-pca-1", payload={
+                    "call_id": "call-synth-pca-1",
+                    "transcript": [{"role": "customer", "text": "Hello, I want to book an appointment tomorrow."}],
+                    "language": "en",
+                })
+                claimed_pca = claim_next_platform_job(db, workspace_id=wid, worker_id="worker-pca")
+                self.assertEqual(str(claimed_pca["id"]), j_pca["id"])
+                out_pca = process_claimed_job(db, claimed_pca)
+                self.assertEqual(out_pca["status"], "completed", out_pca)
+                self.assertIn("analysis_method", out_pca["result"])
+
+                # Enqueue & run session_cleanup job
                 j_clean = enqueue_job(db, workspace_id=wid, job_type="session_cleanup", idempotency_key="idem-clean-ok")
                 claimed_clean = claim_next_platform_job(db, workspace_id=wid, worker_id="worker-3")
                 out = process_claimed_job(db, claimed_clean)
@@ -236,6 +248,53 @@ class Phase25To28IntegrationTests(test_phase2.Foundation):
         p99 = round(samples_ms[-1], 2)
         print(f"BENCHMARK_OPS_OVERVIEW_30: p50={p50}ms p95={p95}ms p99={p99}ms")
         self.assertLess(p95, 2000)
+
+    def test_05_bugfix_regressions_html_ssrf_csp_issuer_and_custom_role_enforcement(self):
+        import socket
+        from server.channel_providers import sanitize_html
+        from server.integrations_engine import validate_webhook_url
+        from server.security_crypto import build_otpauth_uri
+
+        # 1. HTML sanitizer allowlist parser blocks nested/svg/iframe/javascript URIs
+        dirty = '<p>Hi <b>SETU</b></p><scr<script>ipt>alert(1)</script><svg onload="alert(2)"><x/></svg><a href="javascript:alert(3)" onclick="x()">bad</a><a href="https://example.com">ok</a>'
+        clean = sanitize_html(dirty)
+        self.assertNotIn("<script", clean.lower())
+        self.assertNotIn("javascript:", clean.lower())
+        self.assertNotIn("onclick", clean.lower())
+        self.assertNotIn("onload", clean.lower())
+        self.assertNotIn("<svg", clean.lower())
+        self.assertIn("<b>SETU</b>", clean)
+        self.assertIn('href="https://example.com"', clean)
+
+        # 2. SSRF blocks IPv4-mapped IPv6 and DNS-resolved metadata/loopback IPs
+        self.assertFalse(validate_webhook_url("http://[::ffff:127.0.0.1]/hook")[0])
+        with patch.object(socket, "getaddrinfo", return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 80))]):
+            ok, _ = validate_webhook_url("https://rebind.example.com/hook", resolve_dns=True)
+            self.assertFalse(ok)
+
+        # 3. CSP header present + TOTP issuer defaults to SETU
+        cfg = self.owner_client.get("/api/config")
+        self.assertIn("default-src 'self'", cfg.headers.get("content-security-policy", ""))
+        self.assertIn("issuer=SETU", build_otpauth_uri("JBSWY3DPEHPK3PXP", "u@example.com"))
+
+        # 4. Custom Role assignment ACTUALLY grants runtime API permission in authorize()
+        owner_c = TestClient(self.app)
+        wid = self._new_business(owner_c, "Role Enforce Corp", "rolebiz")
+        viewer_c = TestClient(self.app)
+        v_email = f"viewer-{uuid4().hex[:6]}@example.com"
+        v_pw = "ViewerStrong!123"
+        v_uid = viewer_c.post("/api/v1/auth/register", headers=H, json={"email": v_email, "password": v_pw}).json()["id"]
+        self.assertEqual(viewer_c.post("/api/v1/auth/login", headers=H, json={"email": v_email, "password": v_pw}).status_code, 200)
+        self.assertEqual(owner_c.put(f"/api/v1/workspaces/{wid}/members/{v_uid}", headers=H, json={"role": "Viewer", "active": True, "branches": []}).status_code, 200)
+        # Viewer initially denied creating a CRM contact (403)
+        self.assertEqual(viewer_c.post(f"/api/v1/workspaces/{wid}/crm/contacts", headers=H, json={"name": "Blocked"}).status_code, 403)
+        # Assign custom role with crm.write -> now ALLOWED (201)!
+        cr = owner_c.post(f"/api/v1/workspaces/{wid}/roles/custom", headers=H, json={
+            "name": "CRM Writer", "permissions": ["crm.write"], "branch_scoped": False,
+        })
+        self.assertEqual(cr.status_code, 201, cr.text)
+        self.assertEqual(owner_c.post(f"/api/v1/workspaces/{wid}/roles/custom/{cr.json()['id']}/assign", headers=H, json={"user_id": v_uid}).status_code, 200)
+        self.assertEqual(viewer_c.post(f"/api/v1/workspaces/{wid}/crm/contacts", headers=H, json={"name": "Allowed By Custom Role"}).status_code, 201)
 
 
 if __name__ == "__main__":

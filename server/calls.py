@@ -265,6 +265,7 @@ def cleanup_expired_calls(access: Authorized, db: DB):
         EmployeeCallRecord.content_deleted_at.is_(None),
     ).with_for_update()))
     removed = 0
+    failed = 0
     for call in rows:
         if call.recording_ref:
             path = (STORAGE_ROOT / call.recording_ref).resolve()
@@ -272,13 +273,14 @@ def cleanup_expired_calls(access: Authorized, db: DB):
                 path.relative_to(STORAGE_ROOT.resolve())
                 path.unlink(missing_ok=True)
             except (ValueError, OSError):
-                pass
+                failed += 1
+                continue
         call.recording_ref = None
         call.transcript = None
         call.content_deleted_at = datetime.now(timezone.utc)
         removed += 1
-    audit(db, access, "call.retention.cleaned", role=f"records:{removed}")
-    return {"records_cleaned": removed}
+    audit(db, access, "call.retention.cleaned", role=f"records:{removed},failed:{failed}")
+    return {"records_cleaned": removed, "records_failed": failed}
 
 
 @router.get("/{call_id}/handoff")

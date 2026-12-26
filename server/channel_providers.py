@@ -105,14 +105,63 @@ def estimate_sms_segments(text: str) -> dict:
     }
 
 
+_SAFE_HTML_TAGS = {
+    "p", "br", "b", "strong", "i", "em", "u", "ul", "ol", "li",
+    "a", "span", "div", "table", "thead", "tbody", "tr", "th", "td",
+    "h1", "h2", "h3", "h4",
+}
+_VOID_HTML_TAGS = {"br"}
+_DROP_CONTENT_TAGS = {"script", "style", "iframe", "object", "embed", "svg", "math"}
+
+
 def sanitize_html(raw_html: str) -> str:
-    """Strip unsafe tags, inline JS handlers, and javascript: URIs from email HTML."""
+    """Allowlist HTML parser sanitizer: strips unsafe tags, event handlers, and non-http(s)/mailto URIs."""
     if not raw_html:
         return ""
-    cleaned = SCRIPT_TAG_RE.sub("", raw_html)
-    cleaned = EVENT_ATTR_RE.sub("", cleaned)
-    cleaned = JS_HREF_RE.sub("", cleaned)
-    # Fallback escape if still contains script-like tokens
-    if "<script" in cleaned.lower():
-        return html.escape(cleaned)
-    return cleaned
+    from html.parser import HTMLParser
+    import urllib.parse
+
+    class _AllowlistSanitizer(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts: list[str] = []
+            self.drop_depth = 0
+
+        def handle_starttag(self, tag: str, attrs):
+            t = tag.lower()
+            if t in _DROP_CONTENT_TAGS:
+                self.drop_depth += 1
+                return
+            if self.drop_depth or t not in _SAFE_HTML_TAGS:
+                return
+            safe_attrs = []
+            for k, v in attrs:
+                kl = k.lower()
+                if kl.startswith("on") or v is None:
+                    continue
+                if t == "a" and kl == "href":
+                    scheme = urllib.parse.urlparse(v.strip()).scheme.lower()
+                    if scheme in {"", "http", "https", "mailto"}:
+                        safe_attrs.append(f'href="{html.escape(v.strip(), quote=True)}"')
+                elif kl in {"title", "alt", "colspan", "rowspan"}:
+                    safe_attrs.append(f'{kl}="{html.escape(v, quote=True)}"')
+            attr_str = (" " + " ".join(safe_attrs)) if safe_attrs else ""
+            self.parts.append(f"<{t}{attr_str}>")
+
+        def handle_endtag(self, tag: str):
+            t = tag.lower()
+            if t in _DROP_CONTENT_TAGS and self.drop_depth > 0:
+                self.drop_depth -= 1
+                return
+            if self.drop_depth or t not in _SAFE_HTML_TAGS or t in _VOID_HTML_TAGS:
+                return
+            self.parts.append(f"</{t}>")
+
+        def handle_data(self, data: str):
+            if not self.drop_depth:
+                self.parts.append(html.escape(data, quote=False))
+
+    parser = _AllowlistSanitizer()
+    parser.feed(raw_html)
+    parser.close()
+    return "".join(parser.parts)

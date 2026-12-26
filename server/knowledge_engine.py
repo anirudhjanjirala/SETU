@@ -110,13 +110,29 @@ def _safe_xml(raw: bytes) -> ET.Element:
     return ET.fromstring(raw)
 
 
+def _safe_read_zip_entry(zf: zipfile.ZipFile, name: str, max_bytes: int = MAX_ZIP_UNCOMPRESSED) -> bytes:
+    """Read a ZIP member with a hard decompressed-byte cap to block spoofed-header ZIP bombs."""
+    chunks: list[bytes] = []
+    total = 0
+    with zf.open(name, "r") as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("Uncompressed document entry exceeds safety limit.")
+            chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def extract_docx(data: bytes) -> ExtractionResult:
     try:
         with _safe_open_zip(data) as zf:
             if "word/document.xml" not in zf.namelist():
                 return ExtractionResult(status="FAILED", error_detail="DOCX missing word/document.xml.")
             macros_present = any("vbaproject" in n.lower() for n in zf.namelist())
-            root = _safe_xml(zf.read("word/document.xml"))
+            root = _safe_xml(_safe_read_zip_entry(zf, "word/document.xml"))
     except (ValueError, ET.ParseError) as exc:
         return ExtractionResult(status="FAILED", error_detail=f"DOCX extraction failed: {exc}")
 

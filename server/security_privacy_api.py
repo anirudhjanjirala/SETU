@@ -571,13 +571,19 @@ def run_retention(body: RetentionRunBody, access: WS, db: DB):
     held = len(expired) - len(eligible)
     preview = {"expired_total": len(expired), "eligible_for_delete": len(eligible), "blocked_by_legal_hold": held}
     deleted_count = 0
+    errors: list[str] = []
     if body.mode == "execute" and eligible:
         store = EncryptedLocalStorage()
         for obj in eligible:
             try:
                 store.delete_key(obj.storage_key)
-            except Exception:
-                pass
+            except Exception as exc:
+                errors.append(f"{obj.id}: {type(exc).__name__}")
+                db.add(StorageAccessAudit(
+                    workspace_id=wid, object_id=obj.id, actor_id=access.membership.user_id,
+                    action="retention_delete", allowed=False, reason=f"delete_failed:{type(exc).__name__}"[:120],
+                ))
+                continue
             obj.deleted_at = now
             deleted_count += 1
             db.add(StorageAccessAudit(
@@ -587,9 +593,10 @@ def run_retention(body: RetentionRunBody, access: WS, db: DB):
     run = PrivacyRetentionRun(
         workspace_id=wid,
         mode=body.mode,
-        status="completed",
+        status="partial_failure" if errors else "completed",
         preview_counts=preview,
         deleted_counts={"encrypted_objects": deleted_count},
+        error_summary="; ".join(errors)[:1000],
         actor_id=access.membership.user_id,
         started_at=now,
         completed_at=_now(),

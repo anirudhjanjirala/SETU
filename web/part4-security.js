@@ -137,18 +137,30 @@
         setMessage('Email verified.'); render();
       } catch (err) { setMessage(err.message, true); render(); }
     };
+    function showOneTimeModal(title, subtitle, contentText) {
+      document.getElementById('p24-secret-modal')?.remove();
+      document.body.insertAdjacentHTML('beforeend', `<div class="modal-backdrop" id="p24-secret-modal"><section class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><h2>${esc(title)}</h2><p class="sub">${esc(subtitle)}</p></div><button class="btn ghost" type="button" id="p24-sm-x" aria-label="Close">✕</button></div><pre id="p24-sm-val" style="white-space:pre-wrap;word-break:break-all;padding:10px;border:1px solid var(--line);border-radius:8px">${esc(contentText)}</pre><div class="actions" style="margin-top:12px"><button class="btn" type="button" id="p24-sm-copy">Copy</button><button class="btn secondary" type="button" id="p24-sm-done">I have saved this</button></div><small id="p24-sm-msg" class="muted" style="display:block;margin-top:6px"></small></section></div>`);
+      const modal = document.getElementById('p24-secret-modal');
+      const close = () => { const pre = document.getElementById('p24-sm-val'); if (pre) pre.textContent = ''; contentText = ''; modal?.remove(); };
+      modal.querySelector('#p24-sm-x').onclick = close;
+      modal.querySelector('#p24-sm-done').onclick = close;
+      modal.querySelector('#p24-sm-copy').onclick = async () => {
+        try { await navigator.clipboard.writeText(contentText); modal.querySelector('#p24-sm-msg').textContent = 'Copied to clipboard.'; }
+        catch { modal.querySelector('#p24-sm-msg').textContent = 'Select and copy manually.'; }
+      };
+    }
     actions.p24MfaEnroll = async form => {
       try {
         const res = await api('/api/v1/auth/mfa/enroll', json('POST', { current_password: form.current_password.value }));
         form.reset();
-        alert(`MFA enrollment started. Manual setup key (shown once): ${res.manual_secret}\n\nURI: ${res.otpauth_uri}`);
+        showOneTimeModal('MFA enrollment started', 'Save this manual setup key in your authenticator app (shown once).', `Manual key: ${res.manual_secret}\n\nURI: ${res.otpauth_uri}`);
         render();
       } catch (err) { setMessage(err.message, true); render(); }
     };
     actions.p24MfaVerify = async form => {
       try {
         const res = await api('/api/v1/auth/mfa/verify', json('POST', { code: form.code.value.trim() }));
-        alert(`MFA ENABLED. Save these single-use recovery codes now (shown ONCE):\n\n${(res.recovery_codes || []).join('\n')}`);
+        showOneTimeModal('MFA enabled — recovery codes', 'Store these single-use recovery codes securely. They will NOT be shown again.', (res.recovery_codes || []).join('\n'));
         render();
       } catch (err) { setMessage(err.message, true); render(); }
     };

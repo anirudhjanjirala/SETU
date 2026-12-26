@@ -119,7 +119,7 @@ def verify_totp(
     return None
 
 
-def build_otpauth_uri(secret_b32: str, account_email: str, issuer: str = "VoiceAgent") -> str:
+def build_otpauth_uri(secret_b32: str, account_email: str, issuer: str = "SETU") -> str:
     label = quote(f"{issuer}:{account_email}", safe=":@")
     return f"otpauth://totp/{label}?secret={secret_b32}&issuer={quote(issuer)}&algorithm=SHA1&digits=6&period=30"
 

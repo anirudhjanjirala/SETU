@@ -51,7 +51,23 @@ def authorize(workspace_id: UUID, actor: Actor, db: DB):
     workspace = db.get(Workspace, membership.workspace_id)
     if not workspace or not workspace.active:
         raise HTTPException(403, "Workspace access denied.")
-    permissions = db.scalars(select(RolePermission.permission).where(RolePermission.role == membership.role))
+    permissions = set(db.scalars(select(RolePermission.permission).where(RolePermission.role == membership.role)))
+    try:
+        from server.security_models import CustomRole, WorkspaceRoleAssignment
+        assigned_ids = list(db.scalars(select(WorkspaceRoleAssignment.custom_role_id).where(
+            WorkspaceRoleAssignment.workspace_id == membership.workspace_id,
+            WorkspaceRoleAssignment.user_id == actor.id,
+        )))
+        if assigned_ids:
+            custom_roles = db.scalars(select(CustomRole).where(
+                CustomRole.workspace_id == membership.workspace_id,
+                CustomRole.id.in_(assigned_ids),
+                CustomRole.archived.is_(False),
+            )).all()
+            for cr in custom_roles:
+                permissions.update(p for p in (cr.permissions or []) if isinstance(p, str))
+    except Exception:
+        pass
     access = Access(workspace, membership, frozenset(permissions))
     access.require("workspace.read")
     return access

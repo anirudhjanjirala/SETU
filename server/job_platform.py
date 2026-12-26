@@ -187,29 +187,64 @@ def execute_scheduled_report(db: Session, workspace_id: UUID, schedule_id: UUID)
 
 
 def execute_post_call_analysis(db: Session, workspace_id: UUID, payload: dict[str, Any]) -> dict[str, Any]:
-    """Run deterministic rule-based conversation analysis and persist result."""
+    """Run deterministic rule-based conversation analysis and persist result matching intel_analyses schema."""
     from server.intelligence_engine import analyze_transcript
     transcript = payload.get("transcript") or []
     call_id = str(payload.get("call_id") or "")
-    analysis = analyze_transcript(transcript, language=str(payload.get("language") or "en"))
+    analysis = analyze_transcript(
+        transcript,
+        tool_events=payload.get("tool_events"),
+        has_committed_booking=bool(payload.get("has_committed_booking", False)),
+        has_task=bool(payload.get("has_task", False)),
+        has_followup=bool(payload.get("has_followup", False)),
+        requested_language=payload.get("language") or payload.get("requested_language"),
+    )
+    allowed_methods = {"RULE_BASED", "MODEL_GENERATED", "HUMAN_REVIEWED", "INSUFFICIENT_EVIDENCE", "PROVIDER_BLOCKED"}
+    allowed_sentiments = {"positive", "neutral", "negative", "mixed", "unknown"}
+    method = str(analysis.get("analysis_method") or "RULE_BASED")
+    if method not in allowed_methods:
+        method = "RULE_BASED"
+    sentiment = str(analysis.get("sentiment") or "unknown")
+    if sentiment not in allowed_sentiments:
+        sentiment = "unknown"
+    version = str(analysis.get("analysis_version") or "1.0")[:20]
     aid = uuid4()
-    db.execute(text("""
+    row = db.execute(text("""
         INSERT INTO intel_analyses (
-            workspace_id, id, source_ref, analyzer_kind, summary, sentiment,
-            detected_mistakes, grounding_status, score
+            workspace_id, id, source_kind, source_ref, analysis_method, analysis_version,
+            summary, intents, sentiment, quality_score, quality_breakdown,
+            mistakes, grounding, missed_opportunities, language_audit
         ) VALUES (
-            :w, :id, :ref, 'RULE_BASED', :sum, :sent,
-            CAST(:mis AS jsonb), :gs, :sc
+            :w, :id, 'call', :ref, :method, :ver,
+            CAST(:sum AS jsonb), CAST(:intents AS jsonb), :sent, :qs, CAST(:qb AS jsonb),
+            CAST(:mis AS jsonb), CAST(:grd AS jsonb), CAST(:mo AS jsonb), CAST(:la AS jsonb)
         )
+        ON CONFLICT (workspace_id, source_kind, source_ref, analysis_version) DO UPDATE SET
+            analysis_method = EXCLUDED.analysis_method,
+            summary = EXCLUDED.summary,
+            intents = EXCLUDED.intents,
+            sentiment = EXCLUDED.sentiment,
+            quality_score = EXCLUDED.quality_score,
+            quality_breakdown = EXCLUDED.quality_breakdown,
+            mistakes = EXCLUDED.mistakes,
+            grounding = EXCLUDED.grounding,
+            missed_opportunities = EXCLUDED.missed_opportunities,
+            language_audit = EXCLUDED.language_audit
+        RETURNING id
     """), {
-        "w": workspace_id, "id": aid, "ref": call_id,
-        "sum": str(analysis.get("summary") or "Rule-based post-call analysis"),
-        "sent": str(analysis.get("sentiment") or "neutral"),
+        "w": workspace_id, "id": aid, "ref": call_id[:120],
+        "method": method, "ver": version,
+        "sum": json.dumps(analysis.get("summary") or {}),
+        "intents": json.dumps(analysis.get("intents") or []),
+        "sent": sentiment,
+        "qs": analysis.get("quality_score"),
+        "qb": json.dumps(analysis.get("quality_breakdown") or {}),
         "mis": json.dumps(analysis.get("mistakes") or []),
-        "gs": str(analysis.get("grounding_status") or "unknown"),
-        "sc": int(analysis.get("score") or 0),
-    })
-    return {"analysis_id": str(aid), "analyzer_kind": "RULE_BASED", "score": int(analysis.get("score") or 0)}
+        "grd": json.dumps(analysis.get("grounding") or []),
+        "mo": json.dumps(analysis.get("missed_opportunities") or []),
+        "la": json.dumps(analysis.get("language_audit") or {}),
+    }).mappings().one()
+    return {"analysis_id": str(row["id"]), "analysis_method": method, "quality_score": analysis.get("quality_score")}
 
 
 def process_claimed_job(db: Session, job: dict[str, Any]) -> dict[str, Any]:
